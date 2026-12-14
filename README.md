@@ -1,29 +1,70 @@
 # My Notes
 
-A notes app for Android, written from scratch with Kotlin and Jetpack Compose.
+**A Samsung Notes style notes app for Android**, written from scratch with Kotlin and Jetpack Compose.
+It looks and feels like the original, works fully offline and lets you take your notes with you.
 
-- Text styling, checklists, handwriting, folders and subfolders, Recycle bin, PDF import
+> An unofficial, independent project. It is not made, approved or supported by Samsung, and contains
+> none of Samsung's code. "Samsung Notes" is a trademark of Samsung Electronics.
+
+**[⬇ Download the latest APK](https://github.com/softexq/mynotes/releases/latest)** · Android 10 or newer
+
+## ✨ Features
+
+**Writing**
+- Bold, italic, underline, strikethrough, text colour, highlight and text size
+- Checklists, numbered lists, bullets and indents
+- Page templates: lines, grids and dots
+- Search inside a note and across all notes
+- Reading mode, clickable links, phone numbers and email addresses
+
+**Handwriting**
+- Pen, highlighter, eraser and selection tools, with S Pen support
+- Optional finger drawing
+
+**Organising**
+- Folders and subfolders with colours
+- Favourites, Recycle bin, and sorting by title, date created or date modified
+- Grid and list views
 - Pinch to zoom, from 75% to 600%
-- Encrypted backups (AES-256) with a password or a recovery key
-- Takes in notes shared from Samsung Notes as Microsoft Word files
-- Asks for no permissions and cannot use the internet
 
-## Building
+## 📤 Export and 📥 import
 
-Needs JDK 17, Android SDK 36 and Gradle 9.9.4.
+| | What you can do |
+|---|---|
+| **Back up** | Save all your notes to one encrypted file (AES-256), protected by a password or a recovery key. Backups go to `Download/NoteBackups`. |
+| **Restore** | Open a backup on this or another phone. Importing the same backup twice does not duplicate notes. |
+| **Share** | Send a note to other apps: typed text as text, handwriting as a picture, PDFs as PDF. |
+| **Import PDF** | Add a PDF as a note and write on it. |
+| **From Samsung Notes** | Bring your notes over, see below. |
+
+### Moving your notes from Samsung Notes
+
+1. In Samsung Notes, tap **⋮ → Edit** and tick **All**.
+2. Tap **Share → Microsoft Word file**.
+3. For handwriting, choose **Image only**.
+4. Pick **My Notes**. If it is not shown, swipe the row of apps left and tap **More**.
+
+Text, formatting and drawings come across, into a folder called *Samsung Notes*. Your own folders do not.
+
+## 🔒 Privacy
+
+My Notes asks for **no permissions** and **cannot use the internet**. There are no accounts, ads or
+tracking. Your notes stay on your phone, and leave it only when you share or export them.
+
+## 🛠 Building
+
+You need JDK 17, Android SDK 36 and Gradle 9.9.4.
 
 ```
 gradle assembleRelease
 ```
 
-The APK is written to `app/build/outputs/apk/release/`. Android 10 or newer is needed to run it.
+The APK is written to `app/build/outputs/apk/release/`.
 
-## Signing
+The release build is signed with the debug key of the computer that builds it. An update installs over
+the app on a phone only when it is signed with the same key, so keep a safe copy of
+`.android/debug.keystore` from your user folder, and never commit it.
 
-The release build is signed with the debug key of the computer it is built on. An update installs over
-the app on the phone only when it is signed with the same key, so keep a copy of
-`.android/debug.keystore` from the user folder somewhere safe. It does not belong in this repository.
-
-## Licence
+## 📄 Licence
 
 All rights reserved, see [LICENSE.txt](LICENSE.txt).

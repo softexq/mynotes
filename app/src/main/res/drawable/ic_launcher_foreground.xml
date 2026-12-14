@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A notepad page with a turned-up corner and three binder rings. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Page, cut at the lower right corner. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,29H69a7,7 0,0 1,7 7V65L62,79H41a7,7 0,0 1,-7 -7V36a7,7 0,0 1,7 -7z" />
+    <!-- The turned-up corner. -->
+    <path
+        android:fillColor="#F7BABA"
+        android:pathData="M62,79V69a4,4 0,0 1,4 -4H76z" />
+    <!-- Writing. -->
+    <path
+        android:pathData="M48,43H66 M48,52H66 M48,61H58"
+        android:strokeColor="#E99999"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <!-- Binder rings. -->
+    <path
+        android:pathData="M31,41H39 M31,54H39 M31,67H39"
+        android:strokeColor="#931616"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+</vector>

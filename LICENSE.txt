@@ -1,0 +1,10 @@
+My Notes
+Copyright (c) 2026. All rights reserved.
+
+This app and its source code are for private use only.
+Selling, copying, publishing or redistributing them, in whole or in part,
+is not allowed without the owner's written permission.
+
+Third-party libraries (AndroidX, Jetpack Compose, Kotlin) are not covered by
+the lines above. They belong to their authors and are used under the
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

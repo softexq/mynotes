@@ -1,5 +1,10 @@
 package com.mynotes.app
 
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -41,13 +46,12 @@ import java.util.Date
 import java.util.Locale
 
 const val SAMSUNG_NOTES = "com.samsung.android.app.notes"
-private const val WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 private const val FOLDER_ID = "samsung-notes"
 private const val FOLDER_NAME = "Samsung Notes"
 
-/** The Word files another app shared with this one, if that is what [intent] is. */
-fun sharedFiles(context: Context, intent: Intent): List<Uri> {
-    if (intent.type != WORD || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return emptyList()
+/** The files another app shared with this one (Word, PDF, PowerPoint, Samsung Notes, pictures, text), if that is what [intent] is. */
+fun sharedFiles(context: Context, intent: Intent): List<Incoming> {
+    if (!isAcceptedType(intent.type) || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return emptyList()
     @Suppress("DEPRECATION")
     val files = when (intent.action) {
         Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
@@ -55,32 +59,123 @@ fun sharedFiles(context: Context, intent: Intent): List<Uri> {
         else -> emptyList()
     }
     // Only what the sender handed over: never a path, and nothing of this app's own.
-    return files.filter { it.scheme == ContentResolver.SCHEME_CONTENT && it.authority?.startsWith(context.packageName) == false }
+    val handed = files.filter { it.scheme == ContentResolver.SCHEME_CONTENT && it.authority?.startsWith(context.packageName) == false }
+    if (handed.isNotEmpty()) return handed.map { Incoming(uri = it) }
+    // Some apps, Samsung Notes for a text file, hand over the words themselves.
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(1_000_000)
+    if (intent.action == Intent.ACTION_SEND && intent.type == PLAIN && !text.isNullOrBlank()) {
+        val title = (intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT) ?: intent.getCharSequenceExtra(Intent.EXTRA_TITLE))?.toString().orEmpty()
+        return listOf(Incoming(text = text, title = title))
+    }
+    return emptyList()
 }
 
 /** The notes made from shared files, ready to add. [empty] had nothing in them, [failed] could not be read. */
-private class Prepared(val notes: List<Note>, val redrawn: Set<String>, val empty: Int, val failed: Int)
+private class Prepared(
+    val notes: List<Note>, val redrawn: Set<String>, val empty: Int, val failed: Int,
+    /** Notes made from files that keep only the text, such as a Samsung Notes file. */
+    val textOnly: Int = 0,
+)
 
 /** Call off the main thread. Drawing pages are written here; the notes themselves are added by the caller. */
-private fun prepare(context: Context, store: Store, files: List<Uri>, progress: (Int) -> Unit): Prepared {
+private fun prepare(context: Context, store: Store, files: List<Incoming>, progress: (Int) -> Unit): Prepared {
     val notes = ArrayList<Note>()
     var empty = 0
     var failed = 0
+    var textOnly = 0
     val redrawn = HashSet<String>()
-    files.forEachIndexed { i, uri ->
+    // Pictures of the pages of one note arrive as separate files; they become one note.
+    val pictures = LinkedHashMap<String, MutableList<Pair<String, Uri>>>()
+    files.forEachIndexed { i, incoming ->
         progress(i + 1)
         runCatching {
-            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }.orEmpty()
-            val input = context.contentResolver.openInputStream(uri) ?: error("The file cannot be read")
-            val made = notesFrom(store, input.use { readWordNote(name, it) }, redrawn)
-            if (made.isEmpty()) empty++ else notes.addAll(made)
+            if (incoming.text != null) {
+                val now = System.currentTimeMillis()
+                notes.add(
+                    Note(
+                        id = "st-" + hashOf(incoming.text.toByteArray()), title = incoming.title.trim(), body = incoming.text.trim(),
+                        folderId = FOLDER_ID, created = now, modified = now, splitPages = true,
+                    )
+                )
+                return@runCatching
+            }
+            val uri = incoming.uri ?: error("Nothing to read")
+            val name = displayName(context, uri)
+            val kind = kindOf(context.contentResolver.getType(uri), name) ?: error("This kind of file cannot be read")
+            when (kind) {
+                Kind.Word -> {
+                    val input = context.contentResolver.openInputStream(uri) ?: error("The file cannot be read")
+                    val made = notesFrom(store, input.use { readWordNote(name, it) }, redrawn)
+                    if (made.isEmpty()) empty++ else notes.addAll(made)
+                }
+                Kind.Picture -> {
+                    val parts = nameParts(name)
+                    pictures.getOrPut("${parts.title}\u0000${parts.date}") { ArrayList() }.add(name to uri)
+                }
+                Kind.Pdf -> notes.add(pdfNote(context, store, uri, name))
+                Kind.Samsung, Kind.PowerPoint, Kind.Plain -> {
+                    val bytes = readLimited(context, uri)
+                    val body = when (kind) {
+                        Kind.Samsung -> samsungFileText(bytes)
+                        Kind.PowerPoint -> slidesText(bytes)
+                        else -> String(bytes, Charsets.UTF_8).trim()
+                    }
+                    if (body.isBlank()) {
+                        empty++
+                    } else {
+                        val parts = nameParts(name)
+                        val date = parts.date ?: System.currentTimeMillis()
+                        notes.add(
+                            Note(
+                                id = "st-" + hashOf(kind.name.toByteArray(), bytes), title = parts.title, body = body,
+                                folderId = FOLDER_ID, created = date, modified = date, splitPages = true,
+                            )
+                        )
+                        if (kind != Kind.Plain) textOnly++
+                    }
+                }
+            }
         }.onFailure { failed++ }
     }
-    return Prepared(notes, redrawn, empty, failed)
+    for ((key, group) in pictures) {
+        runCatching {
+            val ordered = group.sortedBy { (name, _) -> Regex("""(\d+)\.\w+$""").find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
+            val data = ordered.map { readLimited(context, it.second) }
+            val id = "sp-" + hashOf(*data.toTypedArray())
+            val file = store.pdfFile(id)
+            if (!file.exists()) picturesToPdf(data, file)
+            val count = PdfPages(file).let { pages -> pages.sizes.size.also { pages.close() } }
+            val parts = nameParts(ordered.first().first)
+            val date = parts.date ?: System.currentTimeMillis()
+            notes.add(
+                Note(
+                    id = id, title = parts.title.ifBlank { "Pictures " + SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(date)) },
+                    folderId = FOLDER_ID, created = date, modified = date, pdf = count,
+                )
+            )
+        }.onFailure { failed++ }
+    }
+    return Prepared(notes, redrawn, empty, failed, textOnly)
 }
 
+/** A PDF stays as it is, with pages that can be drawn on. */
+private fun pdfNote(context: Context, store: Store, uri: Uri, name: String): Note {
+    val bytes = readLimited(context, uri)
+    val id = "sp-" + hashOf(bytes)
+    val file = store.pdfFile(id)
+    if (!file.exists()) file.writeBytes(bytes)
+    val count = try {
+        PdfPages(file).let { pages -> pages.sizes.size.also { pages.close() } }
+    } catch (e: Exception) {
+        file.delete()
+        throw e
+    }
+    require(count in 1..MAX_PDF_PAGES) { "The PDF has no pages or too many" }
+    val parts = nameParts(name)
+    val date = parts.date ?: System.currentTimeMillis()
+    val title = parts.title.ifBlank { "PDF " + SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(date)) }
+    return Note(id = id, title = title, folderId = FOLDER_ID, created = date, modified = date, pdf = count)
+}
 /** The typed text stays a note that can be edited; drawings become a page that can be drawn on. */
 private fun notesFrom(store: Store, word: WordNote, redrawn: MutableSet<String>): List<Note> {
     val drawn = word.pictures.filter { hasInk(it.image) }
@@ -96,7 +191,7 @@ private fun notesFrom(store: Store, word: WordNote, redrawn: MutableSet<String>)
         notes.add(
             Note(
                 id = id, title = word.title, body = word.body, styles = word.styles, align = word.align,
-                folderId = FOLDER_ID, created = word.date, modified = word.date,
+                folderId = FOLDER_ID, created = word.date, modified = word.date, splitPages = true,
             )
         )
     }
@@ -183,25 +278,31 @@ private fun forDarkPage(image: ByteArray): Bitmap? {
 
 /** Asks before adding what was shared, shows how far it has got, then says what happened. */
 @Composable
-fun SharedImport(store: Store, files: List<Uri>, done: () -> Unit) {
+fun SharedImport(store: Store, files: List<Incoming>, done: () -> Unit) {
     if (files.isEmpty()) return
     val context = LocalContext.current.applicationContext
     val coroutines = rememberCoroutineScope()
     var at by remember(files) { mutableIntStateOf(0) }
     var working by remember(files) { mutableStateOf(false) }
     var result by remember(files) { mutableStateOf<String?>(null) }
+    // Samsung Notes keeps no folder in what it shares, so where the notes go is chosen here.
+    var home by remember(files) { mutableStateOf<Folder?>(store.folder(FOLDER_ID) ?: Folder(FOLDER_ID, FOLDER_NAME, color = 5)) }
+    var choosing by remember(files) { mutableStateOf(false) }
+    var naming by remember(files) { mutableStateOf(false) }
 
     fun start() {
         working = true
         coroutines.launch {
             val prepared = withContext(Dispatchers.IO) { prepare(context, store, files) { at = it } }
-            val added = store.addImported(prepared.notes, Folder(FOLDER_ID, FOLDER_NAME, color = 5), prepared.redrawn)
+            val added = store.addImported(prepared.notes, home, prepared.redrawn)
             result = buildString {
-                append("Notes added to the folder “$FOLDER_NAME”: ${added.notes}")
+                append("Notes added to ${home?.let { "the folder “${it.name}”" } ?: "the main list"}: ${added.notes}")
+                if (added.moved > 0) append("\nMoved here from “$FOLDER_NAME”: ${added.moved}")
                 if (added.restored > 0) append("\nBrought back from the Recycle bin: ${added.restored}")
                 if (added.tidied > 0) append("\nBrought up to date: ${added.tidied}")
-                val here = prepared.notes.size - added.notes - added.restored - added.tidied
+                val here = prepared.notes.size - added.notes - added.restored - added.tidied - added.moved
                 if (here > 0) append("\nAlready here: $here")
+                if (prepared.textOnly > 0) append("\nOnly the text could be taken (no formatting or handwriting): ${prepared.textOnly}. Share as Microsoft Word to keep everything.")
                 if (prepared.empty > 0) append("\nEmpty, so left out: ${prepared.empty}")
                 if (prepared.failed > 0) append("\nCould not be read: ${prepared.failed}")
             }
@@ -209,7 +310,7 @@ fun SharedImport(store: Store, files: List<Uri>, done: () -> Unit) {
         }
     }
 
-    val count = if (files.size == 1) "1 note" else "${files.size} notes"
+    val count = if (files.size == 1) "1 file" else "${files.size} files"
     val message = result
     AlertDialog(
         onDismissRequest = { if (!working) done() },
@@ -221,11 +322,33 @@ fun SharedImport(store: Store, files: List<Uri>, done: () -> Unit) {
                     CircularProgressIndicator(Modifier.size(28.dp), Colors.accent)
                     Text("Bringing in $at of ${files.size}…", Modifier.padding(start = 18.dp), Colors.text, fontSize = 16.sp)
                 }
-                else -> Text("Add $count shared with My Notes?", color = Colors.text, fontSize = 17.sp)
+                else -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("Add $count shared with My Notes?", color = Colors.text, fontSize = 17.sp)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { choosing = true }.padding(vertical = 8.dp),
+                        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.folder, null, tint = home?.let { Colors.folders[it.color.coerceIn(0, Colors.folders.lastIndex)] } ?: Colors.textGrey)
+                        Column(Modifier.weight(1f)) {
+                            Text("Into the folder", color = Colors.textGrey, fontSize = 13.sp)
+                            Text(home?.name ?: "No folder", color = Colors.text, fontSize = 17.sp)
+                        }
+                        Text("Change", color = Colors.accent, fontSize = 15.sp)
+                    }
+                    Text(
+                        "Samsung Notes does not tell which folder a note is in. Share the notes of one folder at a time to keep your folders the same.",
+                        color = Colors.textGrey, fontSize = 13.sp, lineHeight = 18.sp,
+                    )
+                }
             }
         },
         dismissButton = {
-            if (!working && message == null) TextButton(done) { Text("Cancel", color = Colors.text) }
+            if (!working && message == null) {
+                Row {
+                    TextButton({ naming = true }) { Text("New folder", color = Colors.text) }
+                    TextButton(done) { Text("Cancel", color = Colors.text) }
+                }
+            }
         },
         confirmButton = {
             if (!working) {
@@ -235,4 +358,13 @@ fun SharedImport(store: Store, files: List<Uri>, done: () -> Unit) {
             }
         },
     )
+
+    if (choosing) {
+        FolderPicker(store, dismiss = { choosing = false }, rootLabel = "No folder") { id -> home = id?.let { store.folder(it) } }
+    }
+    if (naming) {
+        FolderDialog("New folder", store.newFolderName(), 5, "Create", dismiss = { naming = false }) { name, color ->
+            home = Folder(name = name, color = color)
+        }
+    }
 }

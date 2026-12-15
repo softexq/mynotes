@@ -43,8 +43,18 @@ It looks and feels like the original, works fully offline and lets you take your
 2. Tap **Share → Microsoft Word file**.
 3. For handwriting, choose **Image only**.
 4. Pick **My Notes**. If it is not shown, swipe the row of apps left and tap **More**.
+5. My Notes asks which folder the notes go into. Choose one, create a new one, or pick **No folder**.
 
-Text, formatting and drawings come across, into a folder called *Samsung Notes*. Your own folders do not.
+Text, formatting and drawings come across. Samsung Notes does not say which folder a note is in, so
+**share one folder at a time** and pick a matching folder in My Notes to keep your folders the same.
+
+Other Samsung share formats work too: **PDF file**, **Image file** (several pictures become one PDF note),
+**Samsung Notes file** and **PowerPoint file** (text only), **Text file**, and plain text from any app.
+
+### Pages
+
+Imported notes are shown in pages like the original: an A4 page, a grey band between pages and the page
+number (`1/4`) at the bottom right of each page. Searching from the list marks the word behind its letters.
 
 ## 🔒 Privacy
 

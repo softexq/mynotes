@@ -39,7 +39,8 @@ sealed interface Scope {
 }
 
 sealed interface Screen {
-    data class Editor(val noteId: String, val folderId: String?) : Screen
+    /** [highlight] is the word that was searched for, shown in orange in the note. */
+    data class Editor(val noteId: String, val folderId: String?, val highlight: String = "") : Screen
     data object Search : Screen
     data object ManageFolders : Screen
     data object Settings : Screen
@@ -52,7 +53,7 @@ sealed interface Screen {
 
 class MainActivity : ComponentActivity() {
     /** Files another app has just shared with this one, waiting to be added. */
-    private var shared by mutableStateOf(emptyList<Uri>())
+    private var shared by mutableStateOf(emptyList<Incoming>())
 
     private fun take(intent: Intent) {
         val files = sharedFiles(this, intent)

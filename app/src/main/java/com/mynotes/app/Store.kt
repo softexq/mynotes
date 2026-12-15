@@ -317,17 +317,18 @@ class Store(context: Context) {
      * is, and one in the Recycle bin comes back. One that has not been edited since it was brought over
      * is brought up to date, and so are those in [redrawn], whose pages have been drawn again.
      */
-    fun addImported(incoming: List<Note>, home: Folder, redrawn: Set<String>): Imported {
+    fun addImported(incoming: List<Note>, home: Folder?, redrawn: Set<String>): Imported {
         var added = 0
         var restored = 0
         var tidied = 0
+        var moved = 0
         for (note in incoming) {
             val i = notes.indexOfFirst { it.id == note.id }
             if (i < 0) {
-                notes.add(note)
+                notes.add(note.copy(folderId = home?.id))
                 added++
             } else if (notes[i].deleted != 0L) {
-                notes[i] = notes[i].copy(deleted = 0, binnedWith = null, folderId = home.id)
+                notes[i] = notes[i].copy(deleted = 0, binnedWith = null, folderId = home?.id)
                 restored++
             } else if (untouched(notes[i])) {
                 val fresh = notes[i].copy(
@@ -336,11 +337,20 @@ class Store(context: Context) {
                 if (fresh != notes[i] || note.id in redrawn) tidied++
                 notes[i] = fresh
             }
+            // Brought over earlier into the common folder: it goes to the one chosen now. A note put elsewhere
+            // by hand stays where it was put.
+            val now = notes.indexOfFirst { it.id == note.id }
+            if (i >= 0 && notes[now].deleted == 0L && notes[now].folderId == note.folderId && note.folderId != home?.id) {
+                notes[now] = notes[now].copy(folderId = home?.id)
+                moved++
+            }
         }
         var made = 0
-        if (added + restored + tidied > 0) {
-            val i = folders.indexOfFirst { it.id == home.id }
-            if (i < 0) {
+        if (added + restored + tidied + moved > 0) {
+            val i = if (home == null) -2 else folders.indexOfFirst { it.id == home.id }
+            if (home == null) {
+                // Into the main list: no folder is needed.
+            } else if (i < 0) {
                 folders.add(home)
                 made = 1
             } else if (folders[i].deleted != 0L) {
@@ -348,7 +358,7 @@ class Store(context: Context) {
             }
             save()
         }
-        return Imported(added, restored, made, tidied)
+        return Imported(added, restored, made, tidied, moved)
     }
 
     /** Whether a note is still as it was when it was brought over from another app. */
@@ -362,7 +372,7 @@ class Store(context: Context) {
 }
 
 /** How much an imported backup brought in. */
-data class Imported(val notes: Int, val restored: Int, val folders: Int, val tidied: Int = 0)
+data class Imported(val notes: Int, val restored: Int, val folders: Int, val tidied: Int = 0, val moved: Int = 0)
 
 /** Handwriting as it is stored in a file. */
 fun inkBytes(strokes: List<InkStroke>): ByteArray =
@@ -395,7 +405,8 @@ fun decodeLibrary(json: String): Pair<List<Note>, List<Folder>> {
                 favourite = it.optBoolean("fav"),
                 binnedWith = it.textOrNull("with"),
                 template = it.optInt("template"),
-                splitPages = it.optBoolean("split"),
+                // Notes brought over from Samsung Notes are shown in pages, as there.
+                splitPages = it.optBoolean("split") || it.getString("id").let { id -> id.startsWith("sn-") || id.startsWith("st-") },
                 landscape = it.optBoolean("landscape"),
                 pdf = it.optInt("pdf"),
             )

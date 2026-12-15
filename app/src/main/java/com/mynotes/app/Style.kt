@@ -15,6 +15,15 @@ object Colors {
     /** Around a page that is shown smaller than the window. */
     val offPage = Color(0xFF252525)
     val card = Color(0xFF171717)
+    /** The page number at the corner of a long note. */
+    val pageNumber = Color(0xFF5A5A5A)
+    /** Behind the word that was searched for, where it is in a note. */
+    val searched = Color(0xFFCA6753)
+    /** The text of a note, a little softer than the rest of the writing. */
+    val noteText = Color(0xFFDADADA)
+    val noteLink = Color(0xFF0054FF)
+    /** The number at the bottom of each page. */
+    val pageFooter = Color(0xFF4D4D52)
     val drawer = Color(0xFF171717)
     val drawerSelected = Color(0xFF3A3A3A)
     val manageButton = Color(0xFF343434)

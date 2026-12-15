@@ -82,16 +82,6 @@ fun DrawScope.drawTemplate(index: Int, unit: Float, top: Float = 0f) {
     }
 }
 
-/** The bands that show where one page ends and the next begins. */
-fun DrawScope.drawPageBreaks(unit: Float, landscape: Boolean) {
-    val page = pageLength(landscape) * unit
-    var y = page
-    while (y < size.height) {
-        drawRect(Colors.pageBreak, Offset(0f, y - 4.dp.toPx()), Size(size.width, 8.dp.toPx()))
-        y += page
-    }
-}
-
 @Composable
 fun TemplateGrid(selected: Int, pick: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(16.dp)) {

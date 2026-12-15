@@ -69,6 +69,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -88,13 +94,16 @@ import kotlin.math.abs
 enum class Sort(val label: String) { Title("Title"), Modified("Date modified"), Created("Date created") }
 
 /** The choices under More > View, in the original's order. */
-enum class ViewMode(val label: String, val columns: Int, val aspect: Float) {
-    GridSmall("Grid (small)", 3, 1f),
-    GridMedium("Grid (medium)", 3, 285f / 401f),
-    GridLarge("Grid (large)", 2, 456f / 642f),
-    Detailed("List", 1, 1f),
-    Simple("Simple list", 1, 1f),
+enum class ViewMode(val label: String, val columns: Int, val wideColumns: Int, val aspect: Float) {
+    GridSmall("Grid (small)", 3, 5, 1f),
+    GridMedium("Grid (medium)", 3, 5, 285f / 401f),
+    GridLarge("Grid (large)", 2, 4, 456f / 642f),
+    Detailed("List", 1, 2, 1f),
+    Simple("Simple list", 1, 1, 1f),
 }
+
+/** The original's size class: from this width on (a phone on its side, a tablet) the list has more columns. */
+const val WIDE_DP = 600
 
 /** What the list shows. Kept while other screens are open; the view choices survive restarts. */
 class ListState(private val prefs: SharedPreferences) {
@@ -278,7 +287,7 @@ fun NotesScreen(store: Store, state: ListState, open: (Screen) -> Unit) {
                 onDirection = { goingDown = it },
             ) {
                 LazyVerticalGrid(
-                    GridCells.Fixed(state.view.columns),
+                    GridCells.Fixed(if (LocalConfiguration.current.screenWidthDp >= WIDE_DP) state.view.wideColumns else state.view.columns),
                     Modifier.fillMaxSize(),
                     state = grid,
                     flingBehavior = rememberListFling(),
@@ -505,8 +514,11 @@ private fun CollapsingList(
     onDirection: (down: Boolean) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val expanded: Dp = minOf(Sizes.appbarExpanded, maxHeight * 0.45f)
+    // On its side, the list keeps clear of the camera hole, as in the original.
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+        // On a phone on its side there is no room for the large title, as in the original: only the toolbar shows.
+        val compact = maxHeight < 480.dp
+        val expanded: Dp = if (compact) Sizes.toolbarHeight else minOf(Sizes.appbarExpanded, maxHeight * 0.45f)
         val range = with(LocalDensity.current) { (expanded - Sizes.toolbarHeight).toPx() }.coerceAtLeast(1f)
         var collapsed by rememberSaveable { mutableFloatStateOf(0f) }
         var pressed by remember { mutableStateOf(false) }
@@ -541,7 +553,7 @@ private fun CollapsingList(
                 }
             }
         }
-        val fraction = (collapsed / range).coerceIn(0f, 1f)
+        val fraction = if (compact) 1f else (collapsed / range).coerceIn(0f, 1f)
         val height = expanded - (expanded - Sizes.toolbarHeight) * fraction
 
         Column(Modifier.fillMaxSize()) {

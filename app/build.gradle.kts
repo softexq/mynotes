@@ -11,8 +11,8 @@ android {
         applicationId = "com.mynotes.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.2"
+        versionCode = 18
+        versionName = "1.8"
     }
 
     buildTypes {

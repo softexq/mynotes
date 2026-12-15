@@ -27,6 +27,15 @@ data class CharStyle(
 val Plain = CharStyle()
 
 /** Stretch of equally styled text, as saved in the file. */
+/**
+ * The size a note's text is shown at, against the size number it carries. Measured on the same note in the original,
+ * whose letters are 4% smaller than 17 would give while its lines are as far apart.
+ */
+const val TEXT_SCALE = 0.96f
+
+/** The distance between lines that matches the original at the usual size, as a part of the letter size. */
+const val LINE_SPACING = 1.36f
+
 data class StyleRun(val start: Int, val end: Int, val style: CharStyle)
 
 fun expand(runs: List<StyleRun>, length: Int): List<CharStyle> {

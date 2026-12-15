@@ -1,5 +1,8 @@
 package com.mynotes.app
 
+import kotlin.math.ceil
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import android.app.Activity
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.withFrameNanos
@@ -60,7 +63,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -69,6 +74,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -78,6 +84,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -101,7 +108,8 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
     }
     var rich by remember {
         mutableStateOf(
-            Rich(TextFieldValue(note.body, TextRange(note.body.length)), expand(note.styles, note.body.length))
+            // Coming from a search the cursor stays out of the way, at the start, as the note opens at the word.
+            Rich(TextFieldValue(note.body, TextRange(if (screen.highlight.isEmpty()) note.body.length else 0)), expand(note.styles, note.body.length))
         )
     }
     var ink by remember { mutableStateOf(store.ink(note)) }
@@ -121,6 +129,9 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
     var find by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableIntStateOf(0) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // Where the pages of a text note end; blank lines are shown there, and the bands are drawn in them.
+    var plan by remember { mutableStateOf(PagePlan()) }
+    val measurer = rememberTextMeasurer()
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
@@ -138,10 +149,21 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
         }.toList()
     }.orEmpty()
 
+    /** Where the word searched for in the list starts, each time it appears in the text. */
+    val searched = screen.highlight
+    fun searchedAt(text: String): List<Int> =
+        if (searched.isEmpty()) emptyList() else generateSequence(text.indexOf(searched, 0, true).takeIf { it >= 0 }) { at ->
+            text.indexOf(searched, at + searched.length, true).takeIf { it >= 0 }
+        }.toList()
+
     val links = remember(rich.text, settings.showLinks, settings.actionIcons) {
         if (settings.showLinks || settings.actionIcons) findLinks(rich.text) else emptyList()
     }
     val currentLinks by rememberUpdatedState(links)
+
+    // The blank lines shown where a page ends, and what the offsets of the text become with them.
+    val shown = if (note.splitPages && note.pdf == 0) plan.gaps.filter { it.at in 1..rich.text.length } else emptyList()
+    val mapping = remember(shown) { GapMapping(shown) }
 
     fun save(changed: Note) {
         note = changed.copy(modified = System.currentTimeMillis())
@@ -178,6 +200,7 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
     }
 
     fun restore(step: Step) {
+        plan = PagePlan()
         selected = emptySet()
         show(step.rich)
         if (step.ink !== ink) showInk(step.ink)
@@ -191,6 +214,22 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
             if (moved) typing = rich.styleAtCursor()
         } else {
             panel = null
+            // The page ends move with the text, until they are worked out again.
+            val old = rich.text
+            val new = value.text
+            var prefix = 0
+            while (prefix < minOf(old.length, new.length) && old[prefix] == new[prefix]) prefix++
+            var suffix = 0
+            while (suffix < minOf(old.length, new.length) - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
+            plan = plan.copy(
+                gaps = plan.gaps.mapNotNull {
+                    when {
+                        it.at <= prefix -> it
+                        it.at >= old.length - suffix -> it.copy(at = it.at + new.length - old.length)
+                        else -> null
+                    }
+                },
+            )
             apply(rich.typed(value, typing).continueList(rich))
         }
     }
@@ -263,10 +302,30 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
         }
         onDispose { if (hideNav) insets?.show(WindowInsetsCompat.Type.navigationBars()) }
     }
+    // The page number shows while the note is being scrolled, then fades, as in the original.
+    var pageNumberShown by remember { mutableStateOf(false) }
+    var scrollSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(scroll.value) {
+        if (!scrollSeen) { scrollSeen = true; return@LaunchedEffect }
+        pageNumberShown = true
+        delay(1400)
+        pageNumberShown = false
+    }
+
+    // Coming from a search, the note opens at the first place the word is.
+    var shownSearched by remember { mutableStateOf(false) }
+    LaunchedEffect(layout) {
+        val text = layout ?: return@LaunchedEffect
+        if (shownSearched || searched.isEmpty()) return@LaunchedEffect
+        shownSearched = true
+        val at = searchedAt(rich.text).firstOrNull() ?: return@LaunchedEffect
+        val top = text.getLineTop(text.getLineForOffset(mapping.originalToTransformed(at).coerceAtMost(text.layoutInput.text.length)))
+        scroll.scrollTo((top - 100).toInt().coerceAtLeast(0))
+    }
     LaunchedEffect(find, found, layout) {
         val at = matches.getOrNull(found) ?: return@LaunchedEffect
         val text = layout ?: return@LaunchedEffect
-        val top = text.getLineTop(text.getLineForOffset(at.coerceAtMost(text.layoutInput.text.length)))
+        val top = text.getLineTop(text.getLineForOffset(mapping.originalToTransformed(at).coerceAtMost(text.layoutInput.text.length)))
         scroll.animateScrollTo((top - 100).toInt().coerceAtLeast(0))
     }
     // The panels of the format bar go away with the keyboard, like the bar.
@@ -274,17 +333,22 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
     // While typing, the cursor is kept in sight, also on an enlarged page. Left alone, the scrolling takes
     // the whole text field as what must stay in sight, and on a long note jumps to its end as the keyboard opens.
     val density = LocalDensity.current
+    // The page is as wide as the window upright; its measures are those of the original at 1080 px.
+    val pageUnit = with(density) {
+        val configuration = LocalConfiguration.current
+        minOf(configuration.screenWidthDp, configuration.smallestScreenWidthDp).dp.toPx() / 1080f
+    }
     LaunchedEffect(rich.value.selection, rich.text, keyboard, zoom.size) {
         if (!keyboard || !rich.selection.collapsed) return@LaunchedEffect
         // Once right away, and once more after anything else that scrolls has started.
         for (again in listOf(false, true)) {
             if (again) delay(250) else withFrameNanos {}
             val text = layout ?: return@LaunchedEffect
-            val cursor = text.getCursorRect(rich.selection.end.coerceIn(0, text.layoutInput.text.length))
+            val cursor = text.getCursorRect(mapping.originalToTransformed(rich.selection.end).coerceIn(0, text.layoutInput.text.length))
             // Stops that other scrolling.
             scroll.scrollBy(0f)
             with(density) {
-                val field = Offset(15.dp.toPx(), 12.dp.toPx() - scroll.value)
+                val field = Offset(PageSize.LEFT * pageUnit, PageSize.TOP_FIRST * pageUnit - scroll.value)
                 val from = zoom.onScreen(cursor.topLeft + field)
                 val to = zoom.onScreen(cursor.bottomRight + field)
                 val margin = 24.dp.toPx()
@@ -381,7 +445,10 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                 redo = { redo.removeLastOrNull()?.let { undo.add(Step(rich, ink)); restore(it) } },
             )
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        // The page keeps the width it has upright, in the middle of a wider screen, as in the original.
+        val pageWidth = LocalConfiguration.current.smallestScreenWidthDp.dp
+        Box(Modifier.weight(1f).fillMaxWidth().background(Colors.offPage), Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxHeight().widthIn(max = pageWidth).fillMaxWidth()) {
             val runs = compress(rich.styles)
             // The page grows below the last handwriting so there is always room to carry on.
             val inkBottom = (ink.maxOfOrNull { it.bottom } ?: 0f) / PAGE_WIDTH
@@ -391,6 +458,20 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
             // A very long PDF is drawn a little narrower, as a page has a greatest height.
             val pdfWidth = pages?.let { minOf(constraints.maxWidth, (250_000f * PAGE_WIDTH / it.length).toInt()) }
             val viewport = constraints.maxHeight
+            val pageU = constraints.maxWidth / 1080f
+            val pageLen = constraints.maxWidth * pageLength(note.landscape) / PAGE_WIDTH
+            val splitting = note.splitPages && note.pdf == 0
+            // Where the pages end is worked out from the lines of the text, once it has been laid out.
+            LaunchedEffect(layout, splitting, pageU, pageLen, shown) {
+                if (!splitting) {
+                    if (plan.gaps.isNotEmpty() || plan.pages != 1) plan = PagePlan()
+                    return@LaunchedEffect
+                }
+                val text = layout ?: return@LaunchedEffect
+                val next = planPages(text, rich.text, shown, pageU, pageLen) ?: return@LaunchedEffect
+                if (next != plan) plan = next
+            }
+            val fieldMin = if (splitting && plan.pages > 1) maxOf(pageHeight, with(density) { (plan.tops.last() + pageLen).toDp() }) else pageHeight
 
             Box(
                 Modifier.fillMaxSize().clipToBounds()
@@ -444,21 +525,25 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                     } else {
                         BasicTextField(
                             rich.value, ::onType,
-                            Modifier.fillMaxWidth().heightIn(min = pageHeight)
+                            Modifier.fillMaxWidth().heightIn(min = fieldMin)
                                 .drawBehind {
-                                    val unit = size.width / PAGE_WIDTH
-                                    drawTemplate(note.template, unit, 12.dp.toPx())
-                                    if (note.splitPages) drawPageBreaks(unit, note.landscape)
+                                    drawTemplate(note.template, size.width / PAGE_WIDTH, PageSize.TOP_FIRST * pageU)
+                                    if (splitting) drawPages(plan, measurer, pageU, pageLen)
                                 }
-                                .padding(horizontal = 15.dp, vertical = 12.dp)
+                                .padding(
+                                    start = with(density) { (PageSize.LEFT * pageU).toDp() },
+                                    end = with(density) { (PageSize.RIGHT * pageU).toDp() },
+                                    top = with(density) { (PageSize.TOP_FIRST * pageU).toDp() },
+                                    bottom = 12.dp,
+                                )
                                 .pointerInput(Unit) {
                                     // Tapping a checklist box ticks it, without moving the cursor.
                                     // In Reading mode, tapping a link opens it.
                                     awaitEachGesture {
                                         val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                                        val box = boxAt(layout, down.position, 10.dp.toPx())
+                                        val box = boxAt(layout, down.position, 10.dp.toPx(), mapping)
                                         val link = if (box == null && reading && settings.showLinks) {
-                                            linkAt(layout, down.position, currentLinks)
+                                            linkAt(layout, down.position, currentLinks, mapping)
                                         } else {
                                             null
                                         }
@@ -472,27 +557,34 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                                 .focusRequester(focus),
                             enabled = tool == Tool.Text && !reading,
                             textStyle = TextStyle(
-                                Colors.text, fontSize = note.textSize.sp, fontFamily = AppFont,
+                                Colors.noteText, fontSize = (note.textSize * TEXT_SCALE).sp, fontFamily = AppFont,
+                                // Lines are spaced as in the original; with bigger letters among them the font's own spacing is kept.
+                                lineHeight = if (runs.any { it.style.size != null }) TextUnit.Unspecified
+                                else (note.textSize * TEXT_SCALE * LINE_SPACING).sp,
                                 textAlign = listOf(TextAlign.Left, TextAlign.Center, TextAlign.Right)[note.align],
                             ),
                             onTextLayout = { layout = it },
                             visualTransformation = VisualTransformation {
-                                val marked = AnnotatedString.Builder(annotate(it.text, runs))
+                                val marked = AnnotatedString.Builder(annotate(it.text, runs, TEXT_SCALE))
                                 if (settings.showLinks) {
                                     for (link in links) {
                                         if (link.kind == LinkKind.Sum || link.end > it.text.length) continue
-                                        val style = SpanStyle(color = Colors.link, textDecoration = TextDecoration.Underline)
+                                        val style = SpanStyle(color = Colors.noteLink, textDecoration = TextDecoration.Underline)
                                         marked.addStyle(style, link.start, link.end)
                                     }
+                                }
+                                // What was searched for in the list is marked behind the letters, as in the original.
+                                for (at in searchedAt(it.text)) {
+                                    marked.addStyle(SpanStyle(background = Colors.searched), at, at + searched.length)
                                 }
                                 matches.forEachIndexed { i, at ->
                                     val end = at + (find?.length ?: 0)
                                     if (end <= it.text.length) {
-                                        val strength = if (i == found) 0.9f else 0.4f
-                                        marked.addStyle(SpanStyle(background = Colors.accent.copy(alpha = strength)), at, end)
+                                        val strength = if (i == found) 1f else 0.45f
+                                        marked.addStyle(SpanStyle(background = Colors.searched.copy(alpha = strength)), at, end)
                                     }
                                 }
-                                TransformedText(marked.toAnnotatedString(), OffsetMapping.Identity)
+                                TransformedText(marked.toAnnotatedString().withGaps(shown), mapping)
                             },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             cursorBrush = SolidColor(Colors.accent),
@@ -516,6 +608,34 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                 }
             }
             ZoomFigure(zoom, Modifier.align(Alignment.TopEnd).padding(14.dp))
+            // Which page of the note is in the middle of the window, and how many there are.
+            val pageLength = constraints.maxWidth * pageLength(note.landscape) / PAGE_WIDTH
+            val contentLength = maxOf((layout?.size?.height ?: 0) + with(density) { 24.dp.toPx() }, inkBottom * constraints.maxWidth)
+            val pageCount = when {
+                note.pdf > 0 -> note.pdf
+                splitting && plan.pages > 1 -> maxOf(plan.pages, ceil(inkBottom * constraints.maxWidth / pageLength).toInt())
+                else -> ceil(contentLength / pageLength).toInt().coerceAtLeast(1)
+            }
+            val middle = scroll.value + viewport / 2f
+            val pageNow = if (note.pdf > 0) {
+                (middle / (scroll.maxValue + viewport).coerceAtLeast(1) * pageCount).toInt() + 1
+            } else if (splitting && plan.pages > 1) {
+                plan.tops.count { it <= middle }
+            } else {
+                (middle / pageLength).toInt() + 1
+            }.coerceIn(1, pageCount)
+            val numberAlpha by animateFloatAsState(
+                // Pages of text carry their own numbers; this one is for pictures of pages and notes without page breaks.
+                if (pageNumberShown && pageCount > 1 && !(splitting && plan.pages > 1)) 1f else 0f,
+                tween(if (pageNumberShown) 120 else 500), label = "page number",
+            )
+            if (numberAlpha > 0f) {
+                Text(
+                    "$pageNow/$pageCount",
+                    Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 14.dp).graphicsLayer { alpha = numberAlpha },
+                    Colors.pageNumber, fontSize = 12.sp,
+                )
+            }
             panel?.let { open ->
                 FormatPanel(
                     open, current, current.size ?: note.textSize, note.align,
@@ -549,6 +669,7 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                     Pill("Done") { selected = emptySet() }
                 }
             }
+        }
         }
         if (tool == Tool.Text && find == null && note.pdf == 0) {
             // Buttons for what was found in the text. Without action icons, only for the link the cursor is in.
@@ -613,16 +734,19 @@ private fun Found.label(): String {
 }
 
 /** The link under [spot], if there is one. */
-private fun linkAt(layout: TextLayoutResult?, spot: Offset, links: List<Found>): Found? {
+private fun linkAt(layout: TextLayoutResult?, spot: Offset, links: List<Found>, mapping: GapMapping): Found? {
     if (layout == null) return null
     val length = layout.layoutInput.text.length
     return links.firstOrNull { link ->
-        link.kind != LinkKind.Sum && (link.start until minOf(link.end, length)).any { layout.getBoundingBox(it).contains(spot) }
+        link.kind != LinkKind.Sum && (link.start until link.end).any {
+            val at = mapping.originalToTransformed(it)
+            at < length && layout.getBoundingBox(at).contains(spot)
+        }
     }
 }
 
 /** The position of the checklist box under [spot], if there is one. */
-private fun boxAt(layout: TextLayoutResult?, spot: Offset, slack: Float): Int? {
+private fun boxAt(layout: TextLayoutResult?, spot: Offset, slack: Float, mapping: GapMapping): Int? {
     if (layout == null) return null
     val text = layout.layoutInput.text.text
     val start = layout.getLineStart(layout.getLineForVerticalPosition(spot.y))
@@ -630,7 +754,7 @@ private fun boxAt(layout: TextLayoutResult?, spot: Offset, slack: Float): Int? {
     var at = start
     while (at < text.length && text[at] == ' ') at++
     if (at >= text.length || text[at] !in "☐☑") return null
-    return at.takeIf { layout.getBoundingBox(it).inflate(slack).contains(spot) }
+    return at.takeIf { layout.getBoundingBox(it).inflate(slack).contains(spot) }?.let { mapping.transformedToOriginal(it) }
 }
 
 @Composable

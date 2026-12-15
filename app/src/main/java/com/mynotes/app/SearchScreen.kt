@@ -122,7 +122,7 @@ fun SearchScreen(store: Store, open: (Screen) -> Unit) {
             items(results, key = { it.id }) { note ->
                 val show = {
                     remember()
-                    open(Screen.Editor(note.id, note.folderId))
+                    open(Screen.Editor(note.id, note.folderId, query.trim()))
                 }
                 NoteCard(note, store.ink(note), null, show, show)
             }

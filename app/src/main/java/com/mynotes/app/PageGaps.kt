@@ -12,7 +12,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.unit.sp
-import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * How the original lays out the pages of a text note, measured on it at 1080 px wide; every number is
@@ -24,6 +24,9 @@ object PageSize {
 
     /** Where the first line of the first page starts, and of every page after it, from the top of the page. */
     const val TOP_FIRST = 98f
+
+    /** Notes brought over from Samsung Notes keep the margin of the original; notes made here start higher. */
+    fun topOf(note: Note) = if (note.id.startsWith("sn-") || note.id.startsWith("st-")) TOP_FIRST else TOP_FIRST / 2f
     const val TOP_NEXT = 29f
 
     /** A line stays on a page only if its bottom is this far above the end of the page, which leaves room for the number. */
@@ -120,7 +123,7 @@ fun AnnotatedString.withGaps(gaps: List<PageGap>): AnnotatedString {
  * A page is as long as an A4 sheet, and a line that does not fit at the bottom starts the next page.
  * Null while [layout] is of some other text.
  */
-fun planPages(layout: TextLayoutResult, text: String, shown: List<PageGap>, unit: Float, pageLength: Float): PagePlan? {
+fun planPages(layout: TextLayoutResult, text: String, shown: List<PageGap>, unit: Float, pageLength: Float, top: Float): PagePlan? {
     if (layout.layoutInput.text.length != text.length + shown.sumOf { it.inserted }) return null
     val map = GapMapping(shown)
     val blank = HashSet<Int>()
@@ -147,15 +150,15 @@ fun planPages(layout: TextLayoutResult, text: String, shown: List<PageGap>, unit
 
     val gaps = ArrayList<PageGap>()
     val tops = arrayListOf(0f)
-    var y = PageSize.TOP_FIRST * unit
+    var y = top * unit
     var first = true
     // Pages follow each other at an even distance; a page that came out a little long does not move the rest.
     val stride = pageLength + band
     for (line in lines) {
         if (!first && y + line.height > (tops.size - 1) * stride + pageLength - bottom) {
             val wanted = tops.size * stride + next
-            // The next page starts a little lower than it should rather than higher, never under the band.
-            val count = ceil((wanted - y) / blankLine - 0.02f).toInt().coerceAtLeast(1)
+            // Whole blank lines only: the next page may start a little higher than it should, but not under the band.
+            val count = floor((wanted - y + next * 0.8f) / blankLine).toInt().coerceAtLeast(1)
             gaps.add(PageGap(line.start, line.start > 0 && text[line.start - 1] != '\n', count))
             y += count * blankLine
             tops.add(tops.size * stride)

@@ -348,7 +348,7 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
             // Stops that other scrolling.
             scroll.scrollBy(0f)
             with(density) {
-                val field = Offset(PageSize.LEFT * pageUnit, PageSize.TOP_FIRST * pageUnit - scroll.value)
+                val field = Offset(PageSize.LEFT * pageUnit, PageSize.topOf(note) * pageUnit - scroll.value)
                 val from = zoom.onScreen(cursor.topLeft + field)
                 val to = zoom.onScreen(cursor.bottomRight + field)
                 val margin = 24.dp.toPx()
@@ -468,7 +468,7 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                     return@LaunchedEffect
                 }
                 val text = layout ?: return@LaunchedEffect
-                val next = planPages(text, rich.text, shown, pageU, pageLen) ?: return@LaunchedEffect
+                val next = planPages(text, rich.text, shown, pageU, pageLen, PageSize.topOf(note)) ?: return@LaunchedEffect
                 if (next != plan) plan = next
             }
             val fieldMin = if (splitting && plan.pages > 1) maxOf(pageHeight, with(density) { (plan.tops.last() + pageLen).toDp() }) else pageHeight
@@ -527,13 +527,13 @@ fun EditorScreen(store: Store, settings: Settings, screen: Screen.Editor, close:
                             rich.value, ::onType,
                             Modifier.fillMaxWidth().heightIn(min = fieldMin)
                                 .drawBehind {
-                                    drawTemplate(note.template, size.width / PAGE_WIDTH, PageSize.TOP_FIRST * pageU)
+                                    drawTemplate(note.template, size.width / PAGE_WIDTH, PageSize.topOf(note) * pageU)
                                     if (splitting) drawPages(plan, measurer, pageU, pageLen)
                                 }
                                 .padding(
                                     start = with(density) { (PageSize.LEFT * pageU).toDp() },
                                     end = with(density) { (PageSize.RIGHT * pageU).toDp() },
-                                    top = with(density) { (PageSize.TOP_FIRST * pageU).toDp() },
+                                    top = with(density) { (PageSize.topOf(note) * pageU).toDp() },
                                     bottom = 12.dp,
                                 )
                                 .pointerInput(Unit) {
